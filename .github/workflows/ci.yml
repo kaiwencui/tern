@@ -1,0 +1,99 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  RUST_BACKTRACE: 1
+
+jobs:
+  check:
+    name: Format, clippy and tests
+    # Apple Silicon, like the releases.
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      # Pinned, so a new rustfmt or clippy cannot fail a tree that passed; move
+      # it on deliberately, together with the local toolchain.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.1"
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      # Each check below runs even when one before it failed, so one run
+      # reports all of them.
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        if: ${{ !cancelled() }}
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # The tests marked ignored open windows; the window-tests job runs them.
+      - name: Tests
+        if: ${{ !cancelled() }}
+        run: cargo test --workspace --locked --no-fail-fast
+
+  reader-ways:
+    name: Session tests, ${{ matrix.way }} reader
+    # A session's reader picks how it deals with output by how fast output
+    # comes, so one machine exercises only some of its four ways; each run
+    # here forces one of them (see tern_core::force_reader_way).
+    runs-on: macos-26
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        way: [asleep-handed, asleep-own, awake-handed, awake-own]
+    env:
+      TERN_TEST_WAY: ${{ matrix.way }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.1"
+      - uses: Swatinem/rust-cache@v2
+      - name: tern-core tests
+        run: cargo test -p tern-core --locked --no-fail-fast
+
+  window-tests:
+    name: Window tests (not gating)
+    # The tests marked ignored open real windows and draw with Metal; whether a
+    # hosted runner's session allows that is not known, so a failure here
+    # does not fail the run.
+    runs-on: macos-26
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97.1"
+      - uses: Swatinem/rust-cache@v2
+      - name: Window tests
+        run: cargo test -p tern-app --locked -- --ignored --test-threads=1
+
+  msrv:
+    name: Builds with Rust 1.95
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      # The workspace's rust-version.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.95.0"
+      - uses: Swatinem/rust-cache@v2
+      - name: Check
+        run: cargo check --workspace --all-targets --locked

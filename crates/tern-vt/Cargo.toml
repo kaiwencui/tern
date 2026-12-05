@@ -1,0 +1,15 @@
+[package]
+name = "tern-vt"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Tern's terminal engine"
+
+[dependencies]
+tern-types.workspace = true
+libc.workspace = true
+memchr = "2"
+unicode-width = "=0.2.3"
+base64 = "0.22"
