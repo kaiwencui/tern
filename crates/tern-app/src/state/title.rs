@@ -34,6 +34,8 @@ pub(super) struct TitleState {
     /// The name the user gave the tab, which is then its title whatever
     /// its panes do.
     name: RefCell<Option<String>>,
+    /// The background tint the user chose for this tab, if any.
+    tab_color: Cell<Option<Rgb>>,
     /// The color the window, and so its title bar, was last given.
     chrome: Cell<Rgb>,
     /// When the title last followed the working directory.
@@ -48,6 +50,7 @@ impl TitleState {
     pub(super) fn new(chrome: Rgb) -> TitleState {
         TitleState {
             name: RefCell::new(None),
+            tab_color: Cell::new(None),
             chrome: Cell::new(chrome),
             // Due at the first frame, so a new window is named at once.
             cwd_checked: Cell::new(
@@ -80,12 +83,39 @@ impl WindowState {
             && let Some(window) = self.window()
         {
             crate::window::tint(&window, bg);
+            app().apply_tab_colors(&window);
         }
     }
 
     pub fn reapply_chrome(&self) {
         if let Some(window) = self.window() {
             crate::window::tint(&window, self.title.chrome.get());
+            app().apply_tab_colors(&window);
+        }
+    }
+
+    /// The chrome background color last applied to this window.
+    pub fn chrome_bg(&self) -> Rgb {
+        self.title.chrome.get()
+    }
+
+    /// The custom background tint chosen for this tab, if any.
+    pub fn tab_color(&self) -> Option<Rgb> {
+        self.title.tab_color.get()
+    }
+
+    /// Sets or clears this tab's custom background tint.
+    pub fn set_tab_color(&self, color: Option<Rgb>) {
+        if self.title.tab_color.replace(color) == color {
+            return;
+        }
+        if let Some(window) = self.window() {
+            let app = app();
+            app.apply_tab_colors(&window);
+            if let Some(host_state) = app.state_of(&app.selected_tab(window)) {
+                host_state.reapply_chrome_soon();
+            }
+            app.session_changed();
         }
     }
 

@@ -47,6 +47,7 @@ pub struct SavedGroup {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SavedTab {
     pub name: Option<String>,
+    pub color: Option<tern_types::Rgb>,
     pub layout: String,
     pub panes: Vec<(PaneId, Option<PathBuf>)>,
 }
@@ -229,6 +230,9 @@ pub fn serialize_session(session: &SavedSession) -> String {
                 .as_deref()
                 .map_or_else(|| "-".to_owned(), escape_field);
             let _ = writeln!(out, "tab {name}");
+            if let Some(color) = tab.color {
+                let _ = writeln!(out, "color {color:06x}");
+            }
             let _ = writeln!(out, "layout {}", tab.layout);
             for (id, cwd) in &tab.panes {
                 let dir = cwd
@@ -268,9 +272,16 @@ pub fn parse_session(text: &str) -> Option<SavedSession> {
                 let name = (rest != "-").then(|| unescape_field(rest));
                 group.tabs.push(SavedTab {
                     name,
+                    color: None,
                     layout: String::new(),
                     panes: Vec::new(),
                 });
+            }
+            "color" => {
+                let tab = groups.last_mut()?.tabs.last_mut()?;
+                tab.color = (rest.len() == 6)
+                    .then(|| u32::from_str_radix(rest, 16).ok())
+                    .flatten();
             }
             "layout" => {
                 let tab = groups.last_mut()?.tabs.last_mut()?;
@@ -399,6 +410,7 @@ impl App {
                 });
                 tabs.push(SavedTab {
                     name: state.name(),
+                    color: state.tab_color(),
                     layout,
                     panes,
                 });
@@ -531,6 +543,9 @@ impl App {
                 state.set_font_size(group.font_size);
                 if let Some(name) = tab.name {
                     state.set_name(Some(name));
+                }
+                if let Some(color) = tab.color {
+                    state.set_tab_color(Some(color));
                 }
 
                 if group_windows.is_empty() {
@@ -785,6 +800,7 @@ mod tests {
                 tabs: vec![
                     SavedTab {
                         name: Some("work \"main\"".into()),
+                        color: Some(0x4585d6),
                         layout: "h0.5(1,v0.25(!2,3))".into(),
                         panes: vec![
                             (1, Some(PathBuf::from("/Users/kai/work/tern"))),
@@ -794,6 +810,7 @@ mod tests {
                     },
                     SavedTab {
                         name: None,
+                        color: None,
                         layout: "*4".into(),
                         panes: vec![(4, Some(PathBuf::from("/var/tmp")))],
                     },

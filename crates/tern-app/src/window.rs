@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
     NSApplication, NSBackingStoreType, NSColor, NSEvent, NSEventType, NSResponder, NSScreen,
@@ -177,8 +177,74 @@ fn style_titlebar_views(
 /// A color as AppKit takes it, in sRGB, the color space the Metal layer
 /// draws in, so what AppKit draws next to the terminal matches it.
 pub fn srgb(rgb: Rgb) -> Retained<NSColor> {
+    srgb_alpha(rgb, 1.0)
+}
+
+/// An sRGB color with explicit alpha.
+pub fn srgb_alpha(rgb: Rgb, alpha: f64) -> Retained<NSColor> {
     let unit = |shift: u32| f64::from((rgb >> shift) & 0xff) / 255.0;
-    NSColor::colorWithSRGBRed_green_blue_alpha(unit(16), unit(8), unit(0), 1.0)
+    NSColor::colorWithSRGBRed_green_blue_alpha(unit(16), unit(8), unit(0), alpha)
+}
+
+/// Applies per-tab background tinting to AppKit's `NSTabButton` views, matching
+/// the macOS 27 Liquid Glass pill shape when `NSGlassEffectView` is present and
+/// falling back to a rounded layer background on earlier macOS releases.
+pub(crate) fn style_tab_buttons(
+    buttons: &[Retained<NSView>],
+    colors: &[Option<Rgb>],
+    selected: Option<usize>,
+    dark: bool,
+) {
+    let tint_sel = sel!(setTintColor:);
+    for (i, button) in buttons.iter().enumerate() {
+        let color = colors.get(i).copied().flatten();
+        let glass = descendant_by_class(button, b"NSGlassEffectView");
+        match color {
+            Some(rgb) => {
+                let is_selected = selected == Some(i);
+                let bg_alpha = tab_fill_alpha(dark, is_selected);
+                button.setWantsLayer(true);
+                if let Some(layer) = button.layer() {
+                    let radius = if glass.is_some() {
+                        button.bounds().size.height * 0.5
+                    } else {
+                        5.0
+                    };
+                    layer.setCornerRadius(radius);
+                    layer.setMasksToBounds(true);
+                    layer.setBackgroundColor(Some(&srgb_alpha(rgb, bg_alpha).CGColor()));
+                }
+                if let Some(glass) = glass
+                    && glass.respondsToSelector(tint_sel)
+                {
+                    let tint = srgb_alpha(rgb, if is_selected { 0.55 } else { 0.35 });
+                    // SAFETY: NSGlassEffectView's setTintColor: takes an optional NSColor*.
+                    let _: () = unsafe { msg_send![&*glass, setTintColor: Some(&*tint)] };
+                }
+            }
+            None => {
+                if let Some(layer) = button.layer() {
+                    layer.setBackgroundColor(None);
+                }
+                if let Some(glass) = glass
+                    && glass.respondsToSelector(tint_sel)
+                {
+                    // SAFETY: NSGlassEffectView's setTintColor: takes an optional NSColor*.
+                    let _: () =
+                        unsafe { msg_send![&*glass, setTintColor: Option::<&NSColor>::None] };
+                }
+            }
+        }
+    }
+}
+
+fn tab_fill_alpha(dark: bool, selected: bool) -> f64 {
+    match (dark, selected) {
+        (true, true) => 0.42,
+        (true, false) => 0.30,
+        (false, true) => 0.34,
+        (false, false) => 0.22,
+    }
 }
 
 /// Gives a window (and its detached full-screen titlebar window, if any) the
@@ -224,7 +290,7 @@ pub fn tint(window: &NSWindow, bg: Rgb) {
 }
 
 /// Whether dark text reads better than light text on this color.
-fn is_light(color: Rgb) -> bool {
+pub(crate) fn is_light(color: Rgb) -> bool {
     let channel = |shift: u32| f64::from((color >> shift) & 0xff);
     0.299 * channel(16) + 0.587 * channel(8) + 0.114 * channel(0) > 127.5
 }

@@ -102,7 +102,10 @@ impl App {
             Action::GotoTab(n) => select_tab(window, TabChoice::Number(n)),
             Action::NextTab => select_tab(window, TabChoice::Offset(1)),
             Action::PreviousTab => select_tab(window, TabChoice::Offset(-1)),
-            Action::MoveTab(by) => move_tab(window, by),
+            Action::MoveTab(by) => {
+                move_tab(window, by);
+                state.reapply_chrome_now_and_soon();
+            }
             Action::ToggleTabBar => {
                 window.toggleTabBar(None);
                 state.sync_tab_activity(false);

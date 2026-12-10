@@ -15,7 +15,7 @@
 
 use objc2::rc::Retained;
 use objc2::runtime::{ProtocolObject, Sel};
-use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSButton, NSControl, NSControlTextEditingDelegate, NSEvent,
     NSEventModifierFlags, NSEventType, NSFocusRingType, NSFont, NSLineBreakMode, NSTextAlignment,
@@ -272,6 +272,32 @@ impl App {
 
     pub fn tab_bar_visible(&self, window: &NSWindow) -> bool {
         tabs_of(window).is_some()
+    }
+
+    /// Applies each tab's custom background color (or clears it) onto AppKit's
+    /// `NSTabButton` views for `window`'s tab group.
+    pub fn apply_tab_colors(&self, window: &NSWindow) {
+        let host = self.selected_tab(window.retain());
+        let Some(tab_views) = tabs_of(&host) else {
+            return;
+        };
+        let Some(members) = host.tabbedWindows() else {
+            return;
+        };
+        let members = members.to_vec();
+        if tab_views.len() != members.len() {
+            return;
+        }
+        let colors: Vec<Option<tern_types::Rgb>> = members
+            .iter()
+            .map(|tab| self.state_of(tab).and_then(|s| s.tab_color()))
+            .collect();
+        let selected = members.iter().position(|tab| std::ptr::eq(&**tab, &*host));
+        let dark = self
+            .state_of(&host)
+            .is_none_or(|s| !crate::window::is_light(s.chrome_bg()));
+        let buttons: Vec<Retained<NSView>> = tab_views.into_iter().map(|t| t.view).collect();
+        crate::window::style_tab_buttons(&buttons, &colors, selected, dark);
     }
 
     /// Takes the name field away and gives the keyboard back to the
