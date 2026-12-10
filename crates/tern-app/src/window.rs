@@ -331,7 +331,7 @@ define_class!(
             }
             // Up to macOS 26 AppKit follows a press on a tab until the mouse
             // is let go, and only then does the press come back from it.
-            let on_tab = app().tab_pressed(self, event, false);
+            let on_tab = app().tab_pressed(self, self, event, false);
             let pressed = std::time::Instant::now();
             // SAFETY: NSWindow's sendEvent: takes the event.
             let () = unsafe { msg_send![super(self), sendEvent: event] };

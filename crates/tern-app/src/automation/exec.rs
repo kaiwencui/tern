@@ -562,8 +562,9 @@ const TAB_DRAG_STEPS: u32 = 12;
 
 fn verified_tab_center(window: &NSWindow, n: usize) -> Result<NSPoint, String> {
     let app = app();
+    let bar = crate::window::bar_window(window);
     app.tab_center(window, n)
-        .filter(|at| app.tab_under(window, *at).is_some())
+        .filter(|at| app.tab_under(window, &bar, *at).is_some())
         .ok_or_else(|| "the window shows no such tab".to_string())
 }
 

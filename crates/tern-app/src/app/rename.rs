@@ -103,7 +103,7 @@ impl App {
                     .modifierFlags()
                     .contains(NSEventModifierFlags::Control));
         if is_context {
-            if let Some(target) = self.tab_under(window, at) {
+            if let Some(target) = self.tab_under(window, event_window, at) {
                 return self.show_tab_context_menu(window, event_window, event, target);
             }
             return false;
@@ -111,7 +111,7 @@ impl App {
         if event.r#type() != NSEventType::LeftMouseDown || event.clickCount() != 2 {
             return false;
         }
-        let Some(target) = self.tab_under(window, at) else {
+        let Some(target) = self.tab_under(window, event_window, at) else {
             return false;
         };
         // On the next turn of the run loop, when AppKit is done with the
@@ -134,11 +134,22 @@ impl App {
         None
     }
 
-    /// The window whose tab is at a point of this window's tab bar.
-    pub fn tab_under(&self, window: &NSWindow, at: NSPoint) -> Option<u64> {
-        // In windowed mode the tab bar is above `contentView`; in full screen
-        // `at` is in `NSToolbarFullScreenWindow` coordinates instead.
+    /// The window whose tab is at `at` (a point in `event_window`'s coordinates)
+    /// in `window`'s tab bar.
+    pub fn tab_under(
+        &self,
+        window: &NSWindow,
+        event_window: &NSWindow,
+        at: NSPoint,
+    ) -> Option<u64> {
+        // `tabs_of` returns frames in `bar_win`'s coordinates. Reject points
+        // from any other window: in full screen, `TabWindow` clicks near the
+        // bottom of the pane (y ≈ 42..66) would otherwise collide with the
+        // detached `NSToolbarFullScreenWindow`'s tab bar (also at y ≈ 42..66).
         let bar_win = bar_window(window);
+        if !std::ptr::eq(&*bar_win, event_window) {
+            return None;
+        }
         if std::ptr::eq(&*bar_win, window)
             && window
                 .contentView()

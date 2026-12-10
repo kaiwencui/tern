@@ -93,6 +93,8 @@ pub(super) struct TabDrag {
     not_followed: bool,
     /// The held tab was showing, and another is up in its place.
     stood_aside: bool,
+    /// The pointer was observed outside the tab bar while the button was held.
+    dragged_off: bool,
 }
 
 /// Where a tab docks: beside a pane in another window, or merged into a
@@ -121,7 +123,13 @@ impl App {
     /// A mouse press on its way to a window. True when it is a left press
     /// on a tab, which may drag the tab: the pointer is watched from here
     /// until tab_released.
-    pub fn tab_pressed(&self, window: &NSWindow, event: &NSEvent, polled_release: bool) -> bool {
+    pub fn tab_pressed(
+        &self,
+        window: &NSWindow,
+        event_window: &NSWindow,
+        event: &NSEvent,
+        polled_release: bool,
+    ) -> bool {
         // With Control the press opens the tab's menu.
         if event.r#type() != NSEventType::LeftMouseDown
             || event
@@ -131,7 +139,7 @@ impl App {
         {
             return false;
         }
-        let Some(tab) = self.tab_under(window, event.locationInWindow()) else {
+        let Some(tab) = self.tab_under(window, event_window, event.locationInWindow()) else {
             return false;
         };
         // Common modes keep it going while AppKit tracks the mouse.
@@ -154,6 +162,7 @@ impl App {
             polled_release,
             not_followed: false,
             stood_aside: false,
+            dragged_off: false,
         });
         true
     }
@@ -182,15 +191,50 @@ impl App {
             .is_some_and(|d| d.polled_release)
     }
 
+    /// Drops an active tab drag without docking (e.g. when a new press starts
+    /// or a polled click ended without ever dragging off the tab bar).
+    pub fn cancel_tab_drag(&self) {
+        let Some(drag) = self.tab_drag.take() else {
+            return;
+        };
+        drag.timer.invalidate();
+        self.tab_pointer.set(None);
+        self.dock_marks_changed([drag.over, None]);
+        if drag.stood_aside {
+            self.show_tab(drag.press.tab);
+        }
+    }
+
+    /// Handles live `LeftMouseDragged` and `LeftMouseUp` events for a watched
+    /// tab press so normal clicks end at their exact release point instead of
+    /// waiting for the 30 Hz timer to sample a later pointer position.
+    pub fn tab_drag_event(&self, event: &NSEvent) {
+        if self.tab_pointer.get().is_some() {
+            return;
+        }
+        let at = event_screen_point(self.mtm, event);
+        match event.r#type() {
+            NSEventType::LeftMouseDragged => self.update_tab_drag(at, false),
+            NSEventType::LeftMouseUp => self.tab_released_at(Some(at)),
+            _ => {}
+        }
+    }
+
     /// The press on a tab is over, and AppKit is done with the mouse:
     /// a tab let go over the edge of a pane docks there.
     pub fn tab_released(&self) {
+        self.tab_released_at(None);
+    }
+
+    fn tab_released_at(&self, explicit_at: Option<NSPoint>) {
         let stand_in = self.tab_pointer.get().map(|(_, at)| at);
+        let release_at = stand_in.or(explicit_at);
         // A press that returned with the button still down was called off.
-        let let_go = stand_in.is_some() || NSEvent::pressedMouseButtons() & LEFT_BUTTON == 0;
+        let let_go = release_at.is_some() || NSEvent::pressedMouseButtons() & LEFT_BUTTON == 0;
+        let at = release_at.unwrap_or_else(NSEvent::mouseLocation);
         if let_go {
             // A quick drag may be over before the timer has seen it.
-            self.stand_aside(stand_in.unwrap_or_else(NSEvent::mouseLocation));
+            self.stand_aside(at);
         }
         let Some(drag) = self.tab_drag.take() else {
             return;
@@ -198,7 +242,7 @@ impl App {
         drag.timer.invalidate();
         self.tab_pointer.set(None);
         let dock = if let_go {
-            self.dock_at(drag.press, stand_in)
+            self.dock_at(drag.press, at, stand_in.is_some())
         } else {
             None
         };
@@ -274,23 +318,48 @@ impl App {
             .tab_drag
             .borrow()
             .as_ref()
-            .map(|d| (d.press, d.over, d.polled_release));
-        let Some((press, was, polled_release)) = held else {
+            .map(|d| (d.over, d.polled_release, d.dragged_off));
+        let Some((was, polled_release, dragged_off)) = held else {
             return;
         };
         let stand_in = self.tab_pointer.get().map(|(_, at)| at);
         // With the button up the press is about to return, or was no drag.
         let down = stand_in.is_some() || NSEvent::pressedMouseButtons() & LEFT_BUTTON != 0;
         if !down && polled_release {
-            self.tab_released();
+            // If we never saw the pointer leave the tab bar while the button
+            // was actually held, any movement happened after a normal click.
+            if !dragged_off && stand_in.is_none() {
+                self.cancel_tab_drag();
+            } else {
+                self.tab_released();
+            }
             return;
         }
-        let now = if down {
-            self.stand_aside(stand_in.unwrap_or_else(NSEvent::mouseLocation));
-            self.dock_at(press, stand_in)
-        } else {
-            None
+        if down {
+            self.update_tab_drag(
+                stand_in.unwrap_or_else(NSEvent::mouseLocation),
+                stand_in.is_some(),
+            );
+        } else if was.is_some() {
+            if let Some(drag) = self.tab_drag.borrow_mut().as_mut() {
+                drag.over = None;
+            }
+            self.dock_marks_changed([was, None]);
+        }
+    }
+
+    fn update_tab_drag(&self, at: NSPoint, through: bool) {
+        let held = self.tab_drag.borrow().as_ref().map(|d| (d.press, d.over));
+        let Some((press, was)) = held else {
+            return;
         };
+        if press.pulled_off(at)
+            && let Some(drag) = self.tab_drag.borrow_mut().as_mut()
+        {
+            drag.dragged_off = true;
+        }
+        self.stand_aside(at);
+        let now = self.dock_at(press, at, through);
         if now == was {
             return;
         }
@@ -340,8 +409,7 @@ impl App {
 
     /// Where a tab would dock if let go where the pointer is: the edge of a
     /// pane in the window showing there, or nowhere.
-    fn dock_at(&self, press: Press, stand_in: Option<NSPoint>) -> Option<Dock> {
-        let at = stand_in.unwrap_or_else(NSEvent::mouseLocation);
+    fn dock_at(&self, press: Press, at: NSPoint, through: bool) -> Option<Dock> {
         if !press.pulled_off(at) {
             return None;
         }
@@ -351,7 +419,7 @@ impl App {
         // with the pointer, only hides what it is over.
         let away =
             held.frame() != press.frame || (press.stays.is_some() && !has_sibling_tabs(&held));
-        let (id, window) = self.terminal_at(at, stand_in.is_some(), away.then_some(press.tab))?;
+        let (id, window) = self.terminal_at(at, through, away.then_some(press.tab))?;
         // A question on either window is answered first.
         if id == press.tab || window.attachedSheet().is_some() || held.attachedSheet().is_some() {
             return None;
@@ -480,6 +548,15 @@ impl App {
     }
 }
 
+/// An event's pointer location in screen coordinates.
+fn event_screen_point(mtm: objc2::MainThreadMarker, event: &NSEvent) -> NSPoint {
+    let at = event.locationInWindow();
+    match event.window(mtm) {
+        Some(window) => window.convertPointToScreen(at),
+        None => at,
+    }
+}
+
 /// The part of a window, on the screen, that holds its tab bar: what is
 /// above the terminal, or in full screen the window AppKit moved the bar to.
 fn bar_rect(window: &NSWindow, bar: &NSWindow) -> NSRect {
@@ -499,4 +576,24 @@ fn bar_rect(window: &NSWindow, bar: &NSWindow) -> NSRect {
             frame.origin.y + frame.size.height - bottom,
         ),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pulled_off_requires_leaving_bar_and_slop() {
+        let bar = NSRect::new(NSPoint::new(0.0, 1222.0), NSSize::new(2056.0, 68.0));
+        let press = Press {
+            tab: 1,
+            at: NSPoint::new(500.0, 1276.0),
+            bar,
+            frame: NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(2056.0, 1254.0)),
+            stays: Some(2),
+        };
+        assert!(!press.pulled_off(NSPoint::new(500.0, 1276.0)));
+        assert!(!press.pulled_off(NSPoint::new(900.0, 1276.0)));
+        assert!(press.pulled_off(NSPoint::new(500.0, 54.0)));
+    }
 }

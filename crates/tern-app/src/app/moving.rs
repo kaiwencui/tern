@@ -52,6 +52,11 @@ impl App {
             NSEventType::LeftMouseDown
             | NSEventType::RightMouseDown
             | NSEventType::OtherMouseDown => {
+                // Any fresh left press means an earlier watched tab press has
+                // already ended; drop any stale drag before the timer polls it.
+                if event.r#type() == NSEventType::LeftMouseDown && self.tab_dragged().is_some() {
+                    self.cancel_tab_drag();
+                }
                 // `TabWindow::sendEvent:` handles presses on `TabWindow`s;
                 // full-screen titlebar/tabbar clicks arrive on AppKit's
                 // `NSToolbarFullScreenWindow` instead.
@@ -65,7 +70,7 @@ impl App {
                     if self.tab_bar_event_on(&owner, &ev_win, event) {
                         return true;
                     }
-                    self.tab_pressed(&owner, event, true);
+                    self.tab_pressed(&owner, &ev_win, event, true);
                     return false;
                 }
                 if self.renaming().is_some() {
@@ -73,7 +78,12 @@ impl App {
                 }
                 false
             }
-            _ => self.reroute_mouse(event),
+            _ => {
+                if self.tab_release_is_watched() {
+                    self.tab_drag_event(event);
+                }
+                self.reroute_mouse(event)
+            }
         }
     }
 
@@ -192,8 +202,9 @@ impl App {
             return;
         };
         let tab_in = |host: &NSWindow| {
-            let pt = crate::window::bar_window(host).convertPointFromScreen(on_screen);
-            self.tab_under(host, pt)
+            let bar = crate::window::bar_window(host);
+            let pt = bar.convertPointFromScreen(on_screen);
+            self.tab_under(host, &bar, pt)
         };
         let tab = self
             .shown_window(from.id)
