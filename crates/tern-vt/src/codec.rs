@@ -24,11 +24,11 @@
 use std::sync::Arc;
 
 use crate::Role;
-use crate::cell::{COLOR_BITS, Cell, LINK, STYLE_BITS, TAB_FILL, WRAP, ZERO_WIDTH};
+use crate::cell::{COLOR_BITS, Cell, LINK, OUTPUT_END, STYLE_BITS, TAB_FILL, WRAP, ZERO_WIDTH};
 use crate::extras::{Extra, LineExtras};
 use crate::line::LineBuf;
 
-const HEADER_MARKS: u8 = 0b11;
+const HEADER_MARKS: u8 = 0b111;
 /// The line's last cell carries the soft-wrap flag.
 const HEADER_WRAPPED: u8 = 0b1000;
 
@@ -49,6 +49,7 @@ const HAS_UL: u8 = 4;
 const HAS_ATTRS: u8 = 8;
 const HAS_LINK: u8 = 16;
 const HAS_WRAP: u8 = 32;
+const HAS_OUTPUT_END: u8 = 64;
 
 /// Runs of identical cells at least this long are written as a repeat.
 const MIN_REPEAT: usize = 4;
@@ -124,6 +125,9 @@ fn put_style(out: &mut Vec<u8>, s: RunStyle) {
     let mask_at = out.len();
     out.push(0);
     let mut mask = if fg & WRAP != 0 { HAS_WRAP } else { 0 };
+    if fg & OUTPUT_END != 0 {
+        mask |= HAS_OUTPUT_END;
+    }
     for (bit, color) in [(HAS_FG, fg & COLOR_BITS), (HAS_BG, bg), (HAS_UL, ul)] {
         if color != 0 {
             mask |= bit;
@@ -163,6 +167,9 @@ fn get_style(bytes: &[u8], pos: &mut usize) -> (Cell, u32) {
     }
     if mask & HAS_WRAP != 0 {
         cell.fg |= WRAP;
+    }
+    if mask & HAS_OUTPUT_END != 0 {
+        cell.fg |= OUTPUT_END;
     }
     (cell, link)
 }

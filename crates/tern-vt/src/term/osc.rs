@@ -220,10 +220,19 @@ impl Term {
         }
     }
 
+    /// Resolve program overrides here. A later sequence in this same read
+    /// can change them before the consumer gets the reports.
+    pub(super) fn query_color(&mut self, query: ColorQuery) {
+        match self.colors[query.slot()] {
+            Some(color) => self.reply(query.answer(color)),
+            None => self.report(Report::ColorQuery(query)),
+        }
+    }
+
     /// One `slot ; spec` of OSC 4/10/11/12: set, query or nothing.
     fn color_command(&mut self, slot: usize, spec: &[u8], prefix: String, bell: bool) {
         if spec == b"?" {
-            self.report(Report::ColorQuery(ColorQuery::color(slot, prefix, bell)));
+            self.query_color(ColorQuery::color(slot, prefix, bell));
         } else if let Some(color) = parse_color(spec) {
             self.set_slot(slot, Some(color));
         }
@@ -331,6 +340,7 @@ impl Term {
                 self.report(Report::CommandStarted);
             }
             Some(b'D') => {
+                self.mark_output_end();
                 let status = osc.get(2).and_then(exit_status);
                 self.report(Report::CommandFinished(status));
             }

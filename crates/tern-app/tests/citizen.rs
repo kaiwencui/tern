@@ -623,6 +623,10 @@ fn titles_follow_the_directory_and_long_ones_are_cut() {
     let title = windows(&s)[0].get("title").str().to_string();
     assert_eq!(title.chars().count(), 257, "{}", title.len());
     assert!(title.ends_with('…'));
+    app.type_line(r"printf '\033c'");
+    app.wait_for("the directory title after a full reset", |s| {
+        windows(s)[0].get("title").str() == "~"
+    });
     app.type_line("echo still-here");
     app.wait_screen("the echo", |s| s.contains("\nstill-here\n"));
     app.quit();

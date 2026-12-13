@@ -10,6 +10,8 @@ use crate::extras::{Extra, LineExtras};
 /// Prompt marks of a line.
 pub(crate) const MARK_PROMPT: u8 = 1;
 pub(crate) const MARK_OUTPUT: u8 = 2;
+/// OSC 133;D. If output ended mid-line, its last cell carries OUTPUT_END.
+pub(crate) const MARK_FINISHED: u8 = 4;
 
 /// A line, borrowed. Cells past the stored ones are default cells.
 #[derive(Clone, Copy)]

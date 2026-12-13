@@ -1553,12 +1553,14 @@ fn collect(
 }
 
 /// What the session does about a report, answering the queries that need
-/// terminal state now: a color is answered as it is at this moment. `size`
-/// is the size the program is told of.
+/// the theme or terminal size. The engine already answered queries for
+/// colors overridden at the time of the request.
 pub(crate) fn translate(report: Report, state: &TermState, size: PtySize) -> Outgoing {
     match report {
         Report::Reply(bytes) => Outgoing::Write(bytes),
-        Report::ColorQuery(query) => Outgoing::Write(query.answer(state.color(query.slot()))),
+        Report::ColorQuery(query) => {
+            Outgoing::Write(query.answer(snapshot::default_color(&state.theme, query.slot())))
+        }
         Report::PixelSizeQuery(query) => {
             Outgoing::Write(query.answer(size.cols, size.rows, size.cell_width, size.cell_height))
         }
@@ -1809,6 +1811,37 @@ mod tests {
             window(&mut chooser, cost, cycle, moved, true);
         }
         chooser
+    }
+
+    #[test]
+    fn color_replies_reflect_the_slot_at_the_query_for_every_read_boundary() {
+        let bytes = b"\x1b]11;?\x07\x1b]11;#ffffff\x07\x1b[?996n\x1b]11;?\x07\x1b]111\x07\
+                      \x1b]4;1;#123456;1;?\x1b\\\x1b]104;1\x07\x1b]11;#445566\x07";
+        let expected = b"\x1b]11;rgb:1818/1a1a/1f1f\x07\x1b[?997;2n\x1b]11;rgb:ffff/ffff/ffff\x07\
+                         \x1b]4;1;rgb:1212/3434/5656\x1b\\";
+        let size = PtySize {
+            cols: 20,
+            rows: 3,
+            cell_width: 8,
+            cell_height: 16,
+        };
+        for split in 0..=bytes.len() {
+            let term = Emulator::new(&tern_vt::Setup::default(), 20, 3);
+            let mut state = TermState::new(term, tern_types::Theme::default());
+            let mut reports = Vec::new();
+            let mut replies = Vec::new();
+            for part in [&bytes[..split], &bytes[split..]] {
+                state.term.consume(part);
+                state.term.drain_reports(&mut reports);
+                for report in reports.drain(..) {
+                    let Outgoing::Write(reply) = translate(report, &state, size) else {
+                        panic!("unexpected report");
+                    };
+                    replies.extend(reply);
+                }
+            }
+            assert_eq!(replies, expected, "split at {split}");
+        }
     }
 
     /// OSC 133 command reports become work for the app on either screen,

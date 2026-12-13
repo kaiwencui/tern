@@ -93,6 +93,34 @@ fn color_query_answers_current_colors() {
     // After the program changed palette entry 1, the query sees the change.
     query("\\033]4;1;rgb:12/34/56\\007\\033]4;1;?\\007", 25)
         .wait_for("GOT:E]4;1;rgb:1212/3434/5656B");
+    query(
+        "\\033]11;#112233\\007\\033]11;?\\007\\033]11;#445566\\007",
+        24,
+    )
+    .wait_for("GOT:E]11;rgb:1111/2222/3333B");
+}
+
+#[test]
+fn widening_a_wrapped_line_keeps_the_bottom_row_in_search_and_copy() {
+    let mut h = sh(&format!(
+        "i=0; while [ $i -lt 23 ]; do echo line-$i; i=$((i+1)); done; \
+         printf '{}\\nother\\nbottom\\033[2A\\033[2G'; sleep 5",
+        "a".repeat(105)
+    ));
+    h.wait_for("bottom");
+    for width in [90, 80] {
+        h.session.resize(width, 24, 8, 16);
+        h.wait_grid(width, 24);
+        assert_eq!(h.session.search("bottom").len(), 1);
+        h.session.select_all();
+        assert!(
+            h.session
+                .selection_text()
+                .unwrap()
+                .ends_with("other\nbottom")
+        );
+        h.session.selection_clear();
+    }
 }
 
 #[test]

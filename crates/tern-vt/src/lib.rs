@@ -263,7 +263,7 @@ pub enum ProgressState {
 pub enum Report {
     /// Bytes to send to the program.
     Reply(Vec<u8>),
-    /// A color the consumer must look up and answer.
+    /// A color the consumer must look up in its theme, without overrides.
     ColorQuery(ColorQuery),
     /// The text area's size in pixels, which only the consumer knows.
     PixelSizeQuery(PixelSizeQuery),
@@ -296,7 +296,7 @@ impl ColorQuery {
         self.slot
     }
 
-    /// The reply, given the slot's color as the consumer resolves it.
+    /// The reply, given the slot's theme color.
     pub fn answer(&self, color: Rgb) -> Vec<u8> {
         self.reply(color)
     }

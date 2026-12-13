@@ -1,7 +1,8 @@
 //! Word bounds and brackets, search and prompt navigation.
 
+use crate::cell::OUTPUT_END;
 use crate::codec;
-use crate::line::{LineBuf, LineRef, MARK_OUTPUT, MARK_PROMPT};
+use crate::line::{LineBuf, LineRef, MARK_FINISHED, MARK_OUTPUT, MARK_PROMPT};
 use crate::select::text_length;
 use crate::term::Term;
 use crate::{GridPos, Span};
@@ -370,6 +371,27 @@ impl Term {
         true
     }
 
+    /// Only decode the line marked by OSC 133;D. After reflow the mark
+    /// and the last output cell can be on different rows of that line.
+    fn inline_output_end(&self, first: i32, mut y: i32) -> Option<GridPos> {
+        while y > first && self.line_wrapped(y - 1) {
+            y -= 1;
+        }
+        loop {
+            let row = self.line(y)?;
+            if let Some(x) = row
+                .walk(self.cols)
+                .position(|(c, _)| c.fg & OUTPUT_END != 0)
+            {
+                return Some(GridPos { y, x });
+            }
+            if !row.wrapped(self.cols) {
+                return None;
+            }
+            y += 1;
+        }
+    }
+
     /// Selects the last command's output.
     pub(crate) fn select_previous_output(&mut self) -> bool {
         let Some(marked) = (self.oldest_line()..=self.last_line())
@@ -378,18 +400,32 @@ impl Term {
         else {
             return false;
         };
-        let first = if self.marks_of(marked) & MARK_PROMPT != 0 {
+        let boundary = (marked..=self.last_line()).find(|&y| {
+            let marks = self.marks_of(y);
+            marks & MARK_FINISHED != 0 || (y != marked && marks & MARK_PROMPT != 0)
+        });
+        // Some shells send C on the command line, others on the first
+        // output line. If D is there too, the prompt belongs to the next command.
+        let first = if self.marks_of(marked) & MARK_PROMPT != 0 && boundary != Some(marked) {
             marked + 1
         } else {
             marked
         };
-        if first > self.last_line() {
+        if let Some(y) = boundary
+            && self.marks_of(y) & MARK_FINISHED != 0
+            && let Some(to) = self.inline_output_end(first, y)
+        {
+            self.reveal(Span {
+                from: GridPos { y: first, x: 0 },
+                to,
+                rect: false,
+            });
+            return true;
+        }
+        let mut last = boundary.map_or(self.last_line(), |y| y - 1);
+        if last < first {
             return false;
         }
-        let mut last = (marked + 1..=self.last_line())
-            .find(|&l| self.marks_of(l) & MARK_PROMPT != 0)
-            .map_or(self.last_line(), |p| p - 1)
-            .max(first);
         let mut buf = LineBuf::default();
         let mut length = |line: i32| match self.line(line) {
             Some(l) => {

@@ -66,7 +66,9 @@ impl Term {
         self.top = 0;
         self.bottom = self.rows - 1;
         self.tabs = default_tabs(self.cols);
-        self.title = None;
+        if self.title.take().is_some() {
+            self.report_title();
+        }
         self.titles = VecDeque::new();
         self.cwd = None;
         self.selection = None;

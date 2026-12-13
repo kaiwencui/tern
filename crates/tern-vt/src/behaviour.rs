@@ -375,6 +375,33 @@ fn under_cursor(e: &Emulator) -> char {
 }
 
 #[test]
+fn widening_preserves_text_below_a_cursor_moving_up_a_wrap() {
+    for setup in hot_and_cold() {
+        let mut e = emu_with(setup, 10, 4);
+        e.consume(b"start\r\nabcdefghij12345\r\nother\r\nbottom\x1b[2;2H");
+        for cols in [13, 10] {
+            e.set_size(cols, 4);
+            assert_eq!(under_cursor(&e), '2');
+            assert_eq!(e.find_all("bottom").len(), 1);
+            e.select_everything();
+            assert_eq!(copied(&e), "start\nabcdefghij12345\nother\nbottom");
+            e.drop_selection();
+        }
+    }
+}
+
+#[test]
+fn widening_the_alternate_screen_releases_the_old_right_margin() {
+    let mut e = emu(5, 3);
+    e.consume(b"\x1b[?1049habcde\x1b7");
+    e.set_size(8, 3);
+    e.consume(b"f");
+    assert_eq!(e.view_text(), "abcdef\n\n\n");
+    e.consume(b"\x1b8XYZ!");
+    assert_eq!(e.view_text(), "abcdeXYZ\n!\n\n");
+}
+
+#[test]
 fn the_saved_cursor_stays_on_its_character_through_resizes() {
     let mut seed = 0x9e37_79b9_7f4a_7c15u64;
     let mut next = |n: u64| {
@@ -621,6 +648,37 @@ fn jumping_between_prompts_in_scrolled_and_compacted_history() {
 }
 
 #[test]
+fn selecting_output_that_shares_a_row_with_the_next_prompt() {
+    for setup in hot_and_cold() {
+        for output in ["beta", "line1\r\nline2", "ab界", "1234567890"] {
+            let mut e = emu_with(setup, 10, 3);
+            let s = format!(
+                "\x1b]133;A\x07$ cmd\r\n\x1b]133;C\x07{output}\x1b]133;D;0\x07\x1b]133;A\x07$ "
+            );
+            e.consume(s.as_bytes());
+            for cols in [10, 4, 16] {
+                e.set_size(cols, 3);
+                assert!(e.select_previous_output(), "{output:?} at {cols}");
+                assert_eq!(e.selection_contents(), Some(output.replace('\r', "")));
+                e.drop_selection();
+                if cols == 10 {
+                    e.consume(b"\r\n\r\n\r\n\r\n");
+                    while e.compact(usize::MAX) {}
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn empty_command_output_excludes_the_prompt() {
+    let mut e = emu(20, 3);
+    e.consume(b"\x1b]133;A\x07$ true\r\n\x1b]133;C\x07\x1b]133;D;0\x07\x1b]133;A\x07$ ");
+    assert!(!e.select_previous_output());
+    assert_eq!(e.selection_contents(), None);
+}
+
+#[test]
 fn selecting_output_that_scrolled_into_compacted_history() {
     for setup in hot_and_cold() {
         let mut e = emu_with(setup, 20, 4);
@@ -808,6 +866,19 @@ fn titles(e: &mut Emulator) -> Vec<Option<String>> {
             _ => None,
         })
         .collect()
+}
+
+#[test]
+fn full_reset_reports_the_default_title_even_with_a_title_queued() {
+    for drain in [true, false] {
+        let mut e = emu(10, 3);
+        e.consume(b"\x1b]2;editor\x07");
+        if drain {
+            assert_eq!(titles(&mut e), [Some("editor".to_owned())]);
+        }
+        e.consume(b"\x1bc");
+        assert_eq!(titles(&mut e), [None]);
+    }
 }
 
 #[test]

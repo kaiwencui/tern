@@ -2,8 +2,8 @@
 //! deleting, tabs.
 
 use super::Term;
-use crate::cell::{Cell, TAB_FILL};
-use crate::line::{MARK_OUTPUT, MARK_PROMPT};
+use crate::cell::{Cell, OUTPUT_END, TAB_FILL};
+use crate::line::{MARK_FINISHED, MARK_OUTPUT, MARK_PROMPT};
 
 impl Term {
     // ---- Cursor movement
@@ -467,7 +467,28 @@ impl Term {
         }
         let y = self.cursor().y;
         let mut row = self.primary.grid.row(y);
-        let marks = row.marks() | if prompt { MARK_PROMPT } else { MARK_OUTPUT };
+        let marks = if prompt {
+            row.marks() | MARK_PROMPT
+        } else {
+            (row.marks() & !MARK_FINISHED) | MARK_OUTPUT
+        };
         row.set_marks(marks);
+    }
+
+    /// The next prompt may start immediately after the last character.
+    /// A pending wrap puts the boundary just past the rightmost cell.
+    pub(crate) fn mark_output_end(&mut self) {
+        if self.on_alt {
+            return;
+        }
+        let c = &self.primary.cursor;
+        let end = c.x + usize::from(c.pending);
+        let mut row = self.primary.grid.row(c.y);
+        row.set_marks(row.marks() | MARK_FINISHED);
+        if end > 0 {
+            let mut last = row.get(end - 1);
+            last.fg |= OUTPUT_END;
+            row.set(end - 1, last);
+        }
     }
 }

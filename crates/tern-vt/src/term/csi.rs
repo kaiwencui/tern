@@ -111,9 +111,7 @@ impl Term {
             },
             b"?" => match fin {
                 b'h' | b'l' => self.dec_modes(p, fin == b'h'),
-                b'n' if p.get(0) == 996 => {
-                    self.report(Report::ColorQuery(ColorQuery::scheme(SLOT_BACKGROUND)))
-                }
+                b'n' if p.get(0) == 996 => self.query_color(ColorQuery::scheme(SLOT_BACKGROUND)),
                 b'u' => {
                     // The flags in effect, which CSI = u may have changed
                     // since the last push.

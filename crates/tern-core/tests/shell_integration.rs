@@ -328,6 +328,17 @@ fn bash_reports_command_lines_when_it_sources_the_script() {
     );
     // The user's prompt command still ran at every prompt.
     assert!(text.contains("mine=5"), "{text}");
+
+    // Bash prints the next prompt right after an unterminated output line.
+    for (command, expected) in [
+        ("printf beta", "beta"),
+        ("printf 'line1\\nline2'", "line1\nline2"),
+    ] {
+        run(&h, command);
+        h.session.select_last_output();
+        assert_eq!(h.session.selection_text().as_deref(), Some(expected));
+        h.session.selection_clear();
+    }
 }
 
 #[test]

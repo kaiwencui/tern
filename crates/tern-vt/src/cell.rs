@@ -58,6 +58,9 @@ const ROLE_BITS: u32 = 3 << ROLE_SHIFT;
 pub(crate) const WRAP: u32 = 1 << 28;
 /// The cell has zero-width characters (in the line's extras).
 pub(crate) const ZERO_WIDTH: u32 = 1 << 29;
+/// Last output cell when a command ends partway through a line. It stays
+/// with the character when the prompt wraps or the line reflows.
+pub(crate) const OUTPUT_END: u32 = 1 << 30;
 
 /// Underline styles by their 3-bit code (0 is none).
 pub(crate) fn underline_code(style: UnderlineStyle) -> u32 {
@@ -237,7 +240,7 @@ impl Cell {
         let ch = self.text & CHAR_BITS;
         (ch == ' ' as u32 || ch == '\t' as u32)
             && self.text & (INVERSE | STRIKE | UNDERLINE_BITS) == 0
-            && self.fg & (COLOR_BITS | ROLE_BITS | WRAP | ZERO_WIDTH) == 0
+            && self.fg & (COLOR_BITS | ROLE_BITS | WRAP | ZERO_WIDTH | OUTPUT_END) == 0
             && self.bg & COLOR_BITS == 0
     }
 
@@ -246,7 +249,7 @@ impl Cell {
     pub(crate) fn style_key(self) -> (u32, u32, u32, u32) {
         (
             self.text & STYLE_BITS,
-            self.fg & (COLOR_BITS | WRAP),
+            self.fg & (COLOR_BITS | WRAP | OUTPUT_END),
             self.bg,
             self.ul,
         )

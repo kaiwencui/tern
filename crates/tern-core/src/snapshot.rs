@@ -41,8 +41,7 @@ impl TermState {
         }
     }
 
-    /// The current value of a color slot (0..=255 palette, 256 foreground,
-    /// 257 background, 258 cursor), as a program asking for it should see it.
+    /// The current value of a color slot, including program overrides.
     pub(crate) fn color(&self, index: usize) -> Rgb {
         self.term
             .color_override(index)
@@ -182,14 +181,13 @@ fn copy(from: &Frame, frame: &mut Frame) -> bool {
 /// Brings the frame up to date with the terminal. Returns true when
 /// anything in it changed.
 pub(crate) fn fill(state: &mut TermState, frame: &mut Frame) -> bool {
+    let palette = std::array::from_fn(|i| state.color(i));
     let TermState {
         term, theme, snap, ..
     } = state;
     let cols = term.width();
     let rows = term.height();
 
-    let mut palette = [0; SLOT_COUNT];
-    resolve_palette(term, theme, &mut palette);
     // The cursor color is not part of any cell, so it alone does not force a
     // rewrite.
     let looks = CellLooks {
@@ -564,16 +562,8 @@ fn cursor_draw(
     })
 }
 
-fn resolve_palette(term: &Emulator, theme: &Theme, out: &mut [Rgb; SLOT_COUNT]) {
-    for (i, slot) in out.iter_mut().enumerate() {
-        *slot = term
-            .color_override(i)
-            .unwrap_or_else(|| default_color(theme, i));
-    }
-}
-
 /// The theme's value for a color slot before any program overrides it.
-fn default_color(theme: &Theme, index: usize) -> Rgb {
+pub(crate) fn default_color(theme: &Theme, index: usize) -> Rgb {
     match index {
         0..=255 => theme.palette[index],
         SLOT_FOREGROUND => theme.fg,

@@ -471,8 +471,15 @@ impl Term {
             fit(line, cols);
         }
         self.alternate.grid = Grid::rebuild(cols, lines);
-        limit_cursor(&mut self.alternate.cursor, cols, rows);
-        limit_cursor(&mut self.alternate.saved, cols, rows);
+        for cursor in [&mut self.alternate.cursor, &mut self.alternate.saved] {
+            // A pending wrap means the next character belongs just past the
+            // old right margin. On a wider screen that column now exists.
+            if cursor.pending && cols > old_cols {
+                cursor.x = old_cols;
+                cursor.pending = false;
+            }
+            limit_cursor(cursor, cols, rows);
+        }
     }
 }
 
@@ -593,9 +600,16 @@ fn widen(input: impl Iterator<Item = (Work, i64)>, out: &mut Output, t: &mut Tra
     if moved_up > 0 {
         let below = rows - 1 - t.cursor.y;
         let beyond = out.count() as i64 - rows;
-        let removed = moved_up.min(below).min(beyond).max(0);
-        for _ in 0..removed {
+        // Keep the cursor at its old height only if there are unused rows
+        // below it. A program can move back up over text it already drew.
+        let mut removed = 0;
+        while removed < moved_up.min(below).min(beyond)
+            && out.lines.back().is_some_and(|line| {
+                line.marks == 0 && line.cells.iter().all(|&cell| cell == Cell::DEFAULT)
+            })
+        {
             out.lines.pop_back();
+            removed += 1;
         }
         t.cursor.y = (t.cursor.y - (moved_up - removed)).max(0);
         t.saved.y += removed;
